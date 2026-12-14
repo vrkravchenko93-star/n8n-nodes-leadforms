@@ -86,7 +86,7 @@ Each item is the lead as LeadForms sends it (`id`, `quizId`, `created`, `created
 ### Catch up on missed leads on a schedule
 
 1. **Schedule Trigger** every 15 minutes.
-2. **LeadForms** → *Get Many* with *After Lead ID* = the ID of the last lead you processed
+2. **LeadForms** → *Get Many* with *Options → After Lead ID* = the ID of the last lead you processed
    (store it with workflow static data or in a sheet; `0` means from the very first lead).
 3. Process the items and save the `id` of the last one for the next run.
 
@@ -116,3 +116,7 @@ Releases are published from GitHub Actions with npm provenance (`.github/workflo
 ## License
 
 [MIT](LICENSE)
+
+### Lead selection
+
+Use **Filters → Quiz, Page or Widget Names or IDs** to select sources. **Get Many** follows each page automatically until it reaches **Limit** or runs out of leads. **Return All** removes the limit. **Get Latest** returns up to 100 newest leads in one request. With **Return All** it reads all pages and reverses the results. **Options → Verify Signature** on the trigger is enabled by default.

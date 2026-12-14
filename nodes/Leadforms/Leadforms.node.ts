@@ -42,12 +42,12 @@ export class Leadforms implements INodeType {
 				default: 'getMany',
 			},
 			{
-				displayName: 'After Lead ID',
-				name: 'sinceId',
-				type: 'number',
-				default: 0,
-				description: 'Return leads that arrived after this lead. 0 means from the very first lead.',
-				displayOptions: { show: { operation: ['getMany'] } },
+				displayName: 'Return All',
+				name: 'returnAll',
+				type: 'boolean',
+				default: false,
+				description: 'Whether to return all results or only up to a given limit',
+				displayOptions: { show: { operation: ['getMany', 'getLatest'] } },
 			},
 			{
 				displayName: 'Limit',
@@ -56,16 +56,51 @@ export class Leadforms implements INodeType {
 				typeOptions: { minValue: 1, maxValue: 100 },
 				default: 50,
 				description: 'Max number of results to return',
-				displayOptions: { show: { operation: ['getMany', 'getLatest'] } },
+				displayOptions: { show: { operation: ['getLatest'], returnAll: [false] } },
 			},
 			{
-				displayName: 'Quiz, Page or Widget Names or IDs',
-				name: 'quizIds',
-				type: 'multiOptions',
-				typeOptions: { loadOptionsMethod: 'getQuizzes' },
-				default: [],
-				description:
-					'Only these quizzes, pages or widgets. Leave empty for all. Choose from the list, or specify IDs using an <a href="https://docs.n8n.io/code/expressions/">expression</a>.',
+				displayName: 'Limit',
+				name: 'limit',
+				type: 'number',
+				typeOptions: { minValue: 1 },
+				default: 50,
+				description: 'Max number of results to return',
+				displayOptions: { show: { operation: ['getMany'], returnAll: [false] } },
+			},
+			{
+				displayName: 'Filters',
+				name: 'filters',
+				type: 'collection',
+				placeholder: 'Add Filter',
+				default: {},
+				options: [
+					{
+						displayName: 'Quiz, Page or Widget Names or IDs',
+						name: 'quizIds',
+						type: 'multiOptions',
+						typeOptions: { loadOptionsMethod: 'getQuizzes' },
+						default: [],
+						description:
+							'Only these quizzes, pages or widgets. Leave empty for all. Choose from the list, or specify IDs using an <a href="https://docs.n8n.io/code/expressions/">expression</a>.',
+					},
+				],
+			},
+			{
+				displayName: 'Options',
+				name: 'options',
+				type: 'collection',
+				placeholder: 'Add Option',
+				default: {},
+				displayOptions: { show: { operation: ['getMany'] } },
+				options: [
+					{
+						displayName: 'After Lead ID',
+						name: 'sinceId',
+						type: 'number',
+						default: 0,
+						description: 'Return leads that arrived after this lead. 0 means from the very first lead.',
+					},
+				],
 			},
 		],
 	};
@@ -78,7 +113,8 @@ export class Leadforms implements INodeType {
 		for (let i = 0; i < items.length; i++) {
 			try {
 				const operation = this.getNodeParameter('operation', i) as string;
-				const quizIds = this.getNodeParameter('quizIds', i, []) as number[];
+				const filters = this.getNodeParameter('filters', i, {}) as IDataObject;
+				const quizIds = (filters.quizIds ?? this.getNodeParameter('quizIds', i, [])) as number[];
 				const qs: IDataObject = {};
 				if (quizIds.length) qs.quiz_ids = quizIds.join(',');
 				let leads: IDataObject[];
@@ -86,17 +122,34 @@ export class Leadforms implements INodeType {
 					const r = await leadformsRequest.call(this, 'GET', '/v1/leads/sample', undefined, qs);
 					leads = (r.data as IDataObject[]) || [];
 				} else {
-					qs.limit = this.getNodeParameter('limit', i, 50) as number;
-					if (operation === 'getLatest') {
-						qs.since_id = 0;
-						qs.order = 'desc';
-					} else {
-						qs.since_id = this.getNodeParameter('sinceId', i, 0) as number;
+					const all = this.getNodeParameter('returnAll', i, false) as boolean;
+					const limit = all ? Infinity : Number(this.getNodeParameter('limit', i, 50));
+					const latest = operation === 'getLatest';
+					const options = this.getNodeParameter('options', i, {}) as IDataObject;
+					let cursor = latest ? 0 : Number(options.sinceId ?? this.getNodeParameter('sinceId', i, 0));
+					leads = [];
+					// The API cursor moves forward only. Reverse a complete feed for newest first.
+					if (latest && !all) qs.order = 'desc';
+					const seen = new Set<number>();
+					while (leads.length < limit) {
+						seen.add(cursor);
+						const size = Math.min(100, limit - leads.length);
+						const response = await leadformsRequest.call(this, 'GET', '/v1/leads', undefined, {
+							...qs, since_id: cursor, limit: size,
+						});
+						const page = response.data as IDataObject[];
+						leads.push(...page.slice(0, size));
+						const meta = response.meta as IDataObject | undefined;
+						if ((latest && !all) || leads.length >= limit || !page.length ||
+							!(meta?.has_more ?? (page.length === size))) break;
+						cursor = Number(meta?.next_since_id ?? page[page.length - 1].id);
+						if (!Number.isSafeInteger(cursor) || cursor <= 0 || seen.has(cursor)) {
+							throw new NodeOperationError(this.getNode(), 'LeadForms returned an invalid or repeated cursor', { itemIndex: i });
+						}
 					}
-					const r = await leadformsRequest.call(this, 'GET', '/v1/leads', undefined, qs);
-					leads = (r.data as IDataObject[]) || [];
+					if (latest && all) leads.reverse();
 				}
-				out.push(...leads.map((lead) => ({ json: normalizeLead(lead), pairedItem: { item: i } })));
+				for (const lead of leads) out.push({ json: normalizeLead(lead), pairedItem: { item: i } });
 			} catch (error) {
 				if (this.continueOnFail()) {
 					out.push({ json: { error: (error as Error).message }, pairedItem: { item: i } });

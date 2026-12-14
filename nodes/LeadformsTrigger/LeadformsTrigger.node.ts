@@ -1,4 +1,6 @@
 import {
+	NodeApiError,
+	type JsonObject,
 	NodeConnectionTypes,
 	type IDataObject,
 	type IHookFunctions,
@@ -40,11 +42,20 @@ export class LeadformsTrigger implements INodeType {
 					'Leads from these quizzes, pages or widgets only. Leave empty for all. Choose from the list, or specify IDs using an <a href="https://docs.n8n.io/code/expressions/">expression</a>.',
 			},
 			{
-				displayName: 'Verify Signature',
-				name: 'verifySignature',
-				type: 'boolean',
-				default: true,
-				description: 'Whether to reject requests without a valid X-Leadforms-Signature',
+				displayName: 'Options',
+				name: 'options',
+				type: 'collection',
+				placeholder: 'Add Option',
+				default: {},
+				options: [
+					{
+						displayName: 'Verify Signature',
+						name: 'verifySignature',
+						type: 'boolean',
+						default: true,
+						description: 'Whether to reject requests without a valid X-Leadforms-Signature',
+					},
+				],
 			},
 		],
 	};
@@ -85,9 +96,10 @@ export class LeadformsTrigger implements INodeType {
 					try {
 						await leadformsRequest.call(this, 'DELETE', `/v1/hooks/${data.webhookId}`);
 					} catch (error) {
-						// Уже снятая подписка (404, 410 на стороне LeadForms) — не ошибка.
-						const status = (error as { httpCode?: string; cause?: { status?: number } }).httpCode;
-						if (status !== '404') return false;
+						const err = error as { httpCode?: string; statusCode?: number; cause?: { status?: number } };
+						if (Number(err.httpCode ?? err.statusCode ?? err.cause?.status) !== 404) {
+							throw new NodeApiError(this.getNode(), error as JsonObject);
+						}
 					}
 				}
 				delete data.webhookId;
@@ -98,7 +110,8 @@ export class LeadformsTrigger implements INodeType {
 	};
 
 	async webhook(this: IWebhookFunctions): Promise<IWebhookResponseData> {
-		const verify = this.getNodeParameter('verifySignature', true) as boolean;
+		const options = this.getNodeParameter('options', {}) as IDataObject;
+		const verify = options.verifySignature ?? this.getNodeParameter('verifySignature', true);
 		if (verify) {
 			const data = this.getWorkflowStaticData('node');
 			const req = this.getRequestObject() as unknown as { rawBody?: Buffer | string };

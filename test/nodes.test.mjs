@@ -141,3 +141,50 @@ test('nodes and credentials have light and dark icons that ship in dist (verific
   assert.ok(existsSync(path.join(root, 'dist/nodes/LeadformsTrigger/LeadformsTrigger.node.json')));
   assert.match(new LeadformsApi().properties.find((p) => p.name === 'apiKey').description, /cp\.leadforms\.org\/app\/mcp/);
 });
+
+function feed(params, responses, calls) {
+  const ctx = hookCtx({ params, responses, calls });
+  return new Leadforms().execute.call({
+    ...ctx, getNode: () => ({}), getInputData: () => [{ json: {} }],
+    getNodeParameter: (key, i, def) => params[key] ?? def,
+    continueOnFail: () => false,
+  });
+}
+
+test('Get Many pages through filtered leads and requests only the remaining limit', async () => {
+  const calls = [];
+  const [rows] = await feed({ operation: 'getMany', limit: 101, options: { sinceId: 7 }, filters: { quizIds: [9] } }, [
+    { data: Array.from({length: 100}, (_, i) => ({id: i+8})), meta: {has_more: true, next_since_id: 107} },
+    { data: [{id: 108}], meta: {has_more: true} },
+  ], calls);
+  assert.equal(rows.length, 101);
+  assert.deepEqual(calls.map(c => c.qs), [{quiz_ids:'9', since_id:7, limit:100},{quiz_ids:'9', since_id:107, limit:1}]);
+});
+
+test('Return All follows the last ID, respects ordering and detects stalled pagination', async () => {
+  for (const operation of ['getMany','getLatest']) {
+    const calls = [];
+    const [rows] = await feed({ operation, returnAll:true, limit:1 }, [
+      {data:[{id:12}], meta:{has_more:true}}, {data:[{id:5}], meta:{has_more:false}},
+    ], calls);
+    assert.deepEqual(rows.map(x=>x.json.id), operation === 'getMany' ? [12,5] : [5,12]);
+    assert.equal(calls[1].qs.since_id, 12);
+  }
+  await assert.rejects(feed({operation:'getMany',returnAll:true},Array(2).fill({data:[{id:9}],meta:{has_more:true}}),[]), /cursor/);
+});
+
+test('failed unsubscribe preserves subscription and reports API failures except 404', async () => {
+  for (const httpCode of ['401','500',undefined,'404']) {
+    const staticData = {webhookId: 42, secret:'test'};
+    const ctx = hookCtx({calls:[],staticData,responses:[Object.assign(new Error('unsubscribe failed'),{httpCode})]});
+    ctx.getNode = () => ({});
+    const result = new LeadformsTrigger().webhookMethods.default.delete.call(ctx);
+    if (httpCode === '404') {
+      assert.equal(await result,true);
+      assert.deepEqual(staticData,{});
+    } else {
+      await assert.rejects(result,{name:'NodeApiError'});
+      assert.equal(staticData.webhookId,42);
+    }
+  }
+});
