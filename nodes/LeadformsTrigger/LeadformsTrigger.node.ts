@@ -33,13 +33,22 @@ export class LeadformsTrigger implements INodeType {
 		webhooks: [{ name: 'default', httpMethod: 'POST', responseMode: 'onReceived', path: 'webhook' }],
 		properties: [
 			{
-				displayName: 'Quiz, Page or Widget Names or IDs',
-				name: 'quizIds',
-				type: 'multiOptions',
-				typeOptions: { loadOptionsMethod: 'getQuizzes' },
-				default: [],
-				description:
-					'Leads from these quizzes, pages or widgets only. Leave empty for all. Choose from the list, or specify IDs using an <a href="https://docs.n8n.io/code/expressions/">expression</a>.',
+				displayName: 'Filters',
+				name: 'filters',
+				type: 'collection',
+				placeholder: 'Add Filter',
+				default: {},
+				options: [
+					{
+						displayName: 'Quiz, Page or Widget Names or IDs',
+						name: 'quizIds',
+						type: 'multiOptions',
+						typeOptions: { loadOptionsMethod: 'getQuizzes' },
+						default: [],
+						description:
+							'Leads from these quizzes, pages or widgets only. Leave empty for all. Choose from the list, or specify IDs using an <a href="https://docs.n8n.io/code/expressions/">expression</a>.',
+					},
+				],
 			},
 			{
 				displayName: 'Options',
@@ -76,7 +85,8 @@ export class LeadformsTrigger implements INodeType {
 				return found;
 			},
 			async create(this: IHookFunctions): Promise<boolean> {
-				const quizIds = this.getNodeParameter('quizIds', []) as number[];
+				const filters = this.getNodeParameter('filters', {}) as IDataObject;
+				const quizIds = (filters.quizIds ?? this.getNodeParameter('quizIds', [])) as number[];
 				const body: IDataObject = {
 					target_url: this.getNodeWebhookUrl('default'),
 					source: 'n8n',

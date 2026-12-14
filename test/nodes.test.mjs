@@ -188,3 +188,15 @@ test('failed unsubscribe preserves subscription and reports API failures except 
     }
   }
 });
+
+test('trigger filters select sources and an empty selection subscribes to all', async () => {
+  const trigger = new LeadformsTrigger();
+  assert.deepEqual(trigger.description.properties.map(p => p.name), ['filters', 'options']);
+  for (const ids of [[8, 14], []]) {
+    const calls = [];
+    const ctx = hookCtx({calls, staticData: {}, params: {filters: {quizIds: ids}},
+      responses: [{id: 42, secret: 'test'}]});
+    await trigger.webhookMethods.default.create.call(ctx);
+    assert.deepEqual(calls[0].body.quiz_ids, ids.length ? ids : undefined);
+  }
+});
